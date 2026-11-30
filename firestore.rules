@@ -40,6 +40,14 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isAuthenticated() && (
+        request.auth.token.email.matches('.*ritesh@morphle\\.in$') ||
+        (exists(/databases/$(database)/documents/user_profiles/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/user_profiles/$(request.auth.uid)).data.role == 'admin')
+      );
+    }
+
     // 1. Idealog Sync Document (Main synchronized workspace state)
     match /idealog_sync/{docId} {
       allow read: if isAuthenticated();
@@ -49,7 +57,7 @@ service cloud.firestore {
     // 2. User Profiles
     match /user_profiles/{userId} {
       allow read: if isAuthenticated();
-      allow write: if isOwner(userId);
+      allow write: if isOwner(userId) || isAdmin();
     }
 
     // 3. Task Realtime Locks

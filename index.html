@@ -1663,7 +1663,7 @@
         </div>
         <div class="modal-body" style="padding: 15px; display: flex; flex-direction: column; gap: 12px;">
             <p style="font-size: 11.5px; color: var(--text-dim); line-height: 1.4;">
-                Review registered organization users and allocate access permission scopes. Only authenticated accounts are fetched from Supabase auth.
+                Review registered organization users and allocate access permission scopes. Only authenticated accounts are fetched from active cloud authentication.
             </p>
             <div id="users-roles-list-container" style="background: rgba(0, 0, 0, 0.2); border: 1px solid var(--border); border-radius: 10px; max-height: 250px; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px;">
                 <!-- Users with select dropdowns populated dynamically -->
@@ -12631,6 +12631,10 @@ async function loadStartupData() {
                 };
                 currentUserRole = (user.email && user.email.toLowerCase() === 'ritesh@morphle.in') ? 'admin' : 'viewer';
                 updateGoogleAuthUIState(currentAuthenticatedUser);
+                
+                // Record/sync user profile in Firebase Firestore & load all user profiles
+                await recordAndFetchFirebaseUserProfiles(user);
+
                 await toggleAdminLinkContainer();
                 
                 const myKey = getActiveUserKey();
@@ -19577,6 +19581,75 @@ async function verifyAndMigrateDataSchema() {
     }
 }
 
+// User Profiles sync with Google Firebase Firestore
+async function recordAndFetchFirebaseUserProfiles(authUser) {
+    if (!firestoreDb || !authUser) return;
+    try {
+        const userId = authUser.uid;
+        const userEmail = authUser.email || '';
+        const displayName = authUser.displayName || userEmail.split('@')[0] || 'User';
+        const docRef = firestoreDb.collection('user_profiles').doc(userId);
+
+        // Fetch user's existing doc or initialize
+        const doc = await docRef.get();
+        let role = (userEmail.toLowerCase() === 'ritesh@morphle.in') ? 'admin' : 'viewer';
+        let assigneeName = '';
+
+        if (doc.exists) {
+            const data = doc.data();
+            role = data.role || role;
+            assigneeName = data.assignee_name || '';
+            // Update last_seen and make sure display_name/email are fresh
+            await docRef.set({
+                id: userId,
+                email: userEmail,
+                display_name: displayName,
+                role: role,
+                assignee_name: assigneeName,
+                last_seen: new Date().toISOString()
+            }, { merge: true });
+        } else {
+            await docRef.set({
+                id: userId,
+                email: userEmail,
+                display_name: displayName,
+                role: role,
+                assignee_name: assigneeName,
+                created_at: new Date().toISOString(),
+                last_seen: new Date().toISOString()
+            });
+        }
+
+        currentUserRole = role;
+        console.log(`Firebase user profile active: ${userEmail} (${userId}), role: ${currentUserRole}`);
+
+        // Fetch all registered user profiles
+        await fetchFirebaseUserProfiles();
+    } catch(err) {
+        console.warn("recordAndFetchFirebaseUserProfiles warning:", err);
+    }
+}
+
+async function fetchFirebaseUserProfiles() {
+    if (!firestoreDb) return;
+    try {
+        const snapshot = await firestoreDb.collection('user_profiles').get();
+        const profiles = [];
+        snapshot.forEach(doc => {
+            profiles.push(doc.data());
+        });
+        if (profiles.length > 0) {
+            userProfilesCache = profiles;
+            try {
+                localStorage.setItem('idealog_user_profiles_cache', JSON.stringify(userProfilesCache));
+            } catch(e) {}
+            console.log("Firebase user profiles cached:", userProfilesCache.length);
+        }
+    } catch(e) {
+        console.warn("fetchFirebaseUserProfiles error:", e);
+    }
+}
+
 // User Roles Management UI Controller Logic
 function openUserRolesManagementModal() {
     const modal = document.getElementById('user-roles-mgmt-modal');
@@ -19591,7 +19664,7 @@ function openUserRolesManagementModal() {
     container.innerHTML = '';
     
     if (userProfilesCache.length === 0) {
-        container.innerHTML = `<div style="text-align: center; color: var(--text-muted); font-size: 12px; padding: 10px;">No registered users loaded from Supabase database.</div>`;
+        container.innerHTML = `<div style="text-align: center; color: var(--text-muted); font-size: 12px; padding: 10px;">No registered users loaded from database.</div>`;
         return;
     }
     
@@ -19691,21 +19764,28 @@ async function updateRemoteUserProfileRole(userId, newRole) {
         openUserRolesManagementModal();
         return;
     }
-    if (!supabaseClient) return;
     try {
         console.log(`Updating user ${userId} role to: ${newRole}`);
-        const { error } = await supabaseClient
-            .from('user_profiles')
-            .update({ role: newRole })
-            .eq('id', userId);
-            
-        if (error) {
-            alert("Error updating role: " + error.message);
-        } else {
-            console.log("User role successfully updated in Supabase user_profiles.");
-            const { data: profiles } = await supabaseClient.from('user_profiles').select('*');
-            if (profiles) {
-                userProfilesCache = profiles;
+        if (firestoreDb) {
+            await firestoreDb.collection('user_profiles').doc(userId).set({ role: newRole }, { merge: true });
+            await fetchFirebaseUserProfiles();
+            openUserRolesManagementModal();
+            return;
+        }
+        if (supabaseClient) {
+            const { error } = await supabaseClient
+                .from('user_profiles')
+                .update({ role: newRole })
+                .eq('id', userId);
+                
+            if (error) {
+                alert("Error updating role: " + error.message);
+            } else {
+                console.log("User role successfully updated in Supabase user_profiles.");
+                const { data: profiles } = await supabaseClient.from('user_profiles').select('*');
+                if (profiles) {
+                    userProfilesCache = profiles;
+                }
             }
         }
     } catch (e) {
@@ -19719,21 +19799,28 @@ async function updateRemoteUserProfileAssignee(userId, assigneeName) {
         openUserRolesManagementModal();
         return;
     }
-    if (!supabaseClient) return;
     try {
         console.log(`Updating user ${userId} assignee mapping to: ${assigneeName}`);
-        const { error } = await supabaseClient
-            .from('user_profiles')
-            .update({ assignee_name: assigneeName })
-            .eq('id', userId);
-            
-        if (error) {
-            alert("Error updating assignee mapping: " + error.message);
-        } else {
-            console.log("User assignee mapping successfully updated in Supabase user_profiles.");
-            const { data: profiles } = await supabaseClient.from('user_profiles').select('*');
-            if (profiles) {
-                userProfilesCache = profiles;
+        if (firestoreDb) {
+            await firestoreDb.collection('user_profiles').doc(userId).set({ assignee_name: assigneeName }, { merge: true });
+            await fetchFirebaseUserProfiles();
+            openUserRolesManagementModal();
+            return;
+        }
+        if (supabaseClient) {
+            const { error } = await supabaseClient
+                .from('user_profiles')
+                .update({ assignee_name: assigneeName })
+                .eq('id', userId);
+                
+            if (error) {
+                alert("Error updating assignee mapping: " + error.message);
+            } else {
+                console.log("User assignee mapping successfully updated in Supabase user_profiles.");
+                const { data: profiles } = await supabaseClient.from('user_profiles').select('*');
+                if (profiles) {
+                    userProfilesCache = profiles;
+                }
             }
         }
     } catch (e) {
