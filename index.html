@@ -12646,6 +12646,7 @@ async function loadStartupData() {
                 if (typeof renderSheet === 'function') renderSheet();
                 updateSupabaseStatusBadge('online', '● Firebase Online', '#34d399');
                 setupFirestoreRealtimeSync();
+                setupFirestoreRealtimeLocks();
             } else {
                 currentAuthenticatedUser = null;
                 updateGoogleAuthUIState(null);
@@ -14981,7 +14982,7 @@ function updateTaskStatusFromSheet(id, val) {
         }
 
         if (parentProj) {
-            data.history.push({
+            appendTaskHistoryEvent({
                 timestamp: nowIso,
                 projectId: parentProj.id,
                 taskId: n.id,
@@ -15087,7 +15088,7 @@ function addSheetTaskRow() {
     projectNode.children.push(newTask);
 
     // Write history log event
-    data.history.push({
+    appendTaskHistoryEvent({
         timestamp: nowIso,
         projectId: projectNode.id,
         taskId: newTask.id,
@@ -15442,7 +15443,7 @@ function processImportedData() {
         if (!targetProj.children) targetProj.children = [];
         targetProj.children.push(taskObj);
         
-        data.history.push({
+        appendTaskHistoryEvent({
             timestamp: new Date().toISOString(),
             projectId: targetProj.id,
             taskId: taskObj.id,
@@ -18193,7 +18194,7 @@ function addPivotTask(rowVal, colVal) {
         };
         parentProj.children.push(task);
 
-        data.history.push({
+        appendTaskHistoryEvent({
             timestamp: new Date().toISOString(),
             projectId: parentProj.id,
             taskId: task.id,
@@ -18359,7 +18360,7 @@ function setStatus(s) {
         const toStatus = s;
         const parentProj = findParent(selectedId);
         if (parentProj) {
-            data.history.push({
+            appendTaskHistoryEvent({
                 timestamp: new Date().toISOString(),
                 projectId: parentProj.id,
                 taskId: n.id,
@@ -18706,8 +18707,27 @@ function saveNewTaskDraft() {
     // Draft mechanism is deprecated. Tasks are now committed instantly on creation.
 }
 
-function cancelNewTaskDraft() {
-    // Draft mechanism is deprecated. Tasks are now committed instantly on creation.
+function appendTaskHistoryEvent(eventObj) {
+    if (!data.history) data.history = [];
+    data.history.push(eventObj);
+
+    // If Firebase Firestore is active, also persist event to task_history_events collection
+    if (firestoreDb && !isOfflineMode && eventObj && eventObj.taskId) {
+        try {
+            firestoreDb.collection('task_history_events').add({
+                task_id: eventObj.taskId,
+                timestamp: eventObj.timestamp || new Date().toISOString(),
+                author: eventObj.assignee || getActiveUserDisplayName(),
+                field: eventObj.field || 'status',
+                old_value: eventObj.fromStatus || '',
+                new_value: eventObj.toStatus || '',
+                task_title: eventObj.taskTitle || '',
+                project_id: eventObj.projectId || ''
+            }).catch(e => console.warn("Firestore task history write failed:", e));
+        } catch(e) {
+            console.warn("Firestore task history exception:", e);
+        }
+    }
 }
 
 // --- DATA BACKUP & RESTORE Across Devices ---
@@ -19842,9 +19862,50 @@ async function toggleAdminLinkContainer() {
     }
 }
 
-// --- SUPABASE REALTIME PRESENCE & COLLABORATIVE OBJECT LOCKING ---
+// --- REALTIME PRESENCE & COLLABORATIVE OBJECT LOCKING ---
 let realtimeLockChannel = null;
+let realtimeFirestoreLocksUnsubscribe = null;
 const LOCK_EXPIRY_TIMEOUT_MS = 15 * 60 * 1000; // 15 Minutes autolock release timeout
+
+function setupFirestoreRealtimeLocks() {
+    if (!firestoreDb || isOfflineMode) return;
+    if (realtimeFirestoreLocksUnsubscribe) {
+        realtimeFirestoreLocksUnsubscribe();
+        realtimeFirestoreLocksUnsubscribe = null;
+    }
+
+    try {
+        realtimeFirestoreLocksUnsubscribe = firestoreDb.collection('task_locks').onSnapshot((snapshot) => {
+            const now = Date.now();
+            const newLocks = {};
+            snapshot.forEach(doc => {
+                const data = doc.data();
+                if (data && data.taskId) {
+                    const lockTime = data.timestamp ? new Date(data.timestamp).getTime() : 0;
+                    if (now - lockTime <= LOCK_EXPIRY_TIMEOUT_MS) {
+                        newLocks[data.taskId] = {
+                            userEmail: data.userEmail || '',
+                            userName: data.userName || 'User',
+                            timestamp: data.timestamp || new Date().toISOString(),
+                            clientId: data.clientId || ''
+                        };
+                    }
+                }
+            });
+
+            currentLockInfo = newLocks;
+
+            if (selectedId) {
+                enforceObjectLockUI(selectedId);
+            }
+            redraw();
+        }, (err) => {
+            console.warn("Firestore task_locks listener error:", err);
+        });
+    } catch (err) {
+        console.warn("setupFirestoreRealtimeLocks error:", err);
+    }
+}
 
 function setupSupabaseRealtimePresenceLocks(user) {
     if (!supabaseClient || isOfflineMode || isSupabaseBlockedOrOffline) return;
@@ -19907,24 +19968,56 @@ function setupSupabaseRealtimePresenceLocks(user) {
 }
 
 function broadcastTaskFocus(taskId) {
-    if (!supabaseClient || !realtimeLockChannel) return;
-    supabaseClient.auth.getUser().then(({ data: { user } }) => {
-        if (!user) return;
-        const userName = user.user_metadata?.name || split_part(user.email, '@', 1);
-        realtimeLockChannel.send({
-            type: 'broadcast',
-            event: 'task_focus',
-            payload: {
-                taskId,
-                userEmail: user.email,
+    if (!taskId) return;
+    const userEmail = currentAuthenticatedUser ? (currentAuthenticatedUser.email || '') : '';
+    const userName = getActiveUserDisplayName();
+    const timestamp = new Date().toISOString();
+
+    // 1. Firebase Firestore locking
+    if (firestoreDb && !isOfflineMode) {
+        try {
+            firestoreDb.collection('task_locks').doc(taskId).set({
+                taskId: taskId,
+                userId: currentAuthenticatedUser ? currentAuthenticatedUser.id : 'anon',
+                userEmail: userEmail,
                 userName: userName,
-                timestamp: new Date().toISOString()
-            }
-        });
+                clientId: CLIENT_INSTANCE_ID,
+                timestamp: timestamp
+            }).catch(e => console.warn("Firestore task lock write failed:", e));
+        } catch(e) {
+            console.warn("Firestore task lock error:", e);
+        }
+        return;
+    }
+
+    // 2. Supabase Realtime channel fallback
+    if (!supabaseClient || !realtimeLockChannel) return;
+    realtimeLockChannel.send({
+        type: 'broadcast',
+        event: 'task_focus',
+        payload: {
+            taskId,
+            userEmail,
+            userName,
+            timestamp: timestamp
+        }
     });
 }
 
 function broadcastTaskBlur(taskId) {
+    if (!taskId) return;
+
+    // 1. Firebase Firestore lock release
+    if (firestoreDb && !isOfflineMode) {
+        try {
+            firestoreDb.collection('task_locks').doc(taskId).delete().catch(e => console.warn("Firestore task unlock delete failed:", e));
+        } catch(e) {
+            console.warn("Firestore task unlock error:", e);
+        }
+        return;
+    }
+
+    // 2. Supabase Realtime channel fallback
     if (!supabaseClient || !realtimeLockChannel) return;
     realtimeLockChannel.send({
         type: 'broadcast',
@@ -20051,9 +20144,32 @@ async function populateTaskHistoryDropdown() {
         creatorLabel.textContent = `Creator: ${taskNode.created_by || 'System'}`;
     }
     
-    // 2. Fetch history logs from both database table and local memory, then deduplicate
+    // 2. Fetch history logs from both cloud database and local memory, then deduplicate
     let historyEvents = [];
-    if (supabaseClient) {
+
+    // 2a. Fetch from Firebase Firestore if available
+    if (firestoreDb && !isOfflineMode) {
+        try {
+            const histSnap = await firestoreDb.collection('task_history_events')
+                .where('task_id', '==', selectedId)
+                .get();
+            if (histSnap && !histSnap.empty) {
+                histSnap.forEach(doc => {
+                    const ev = doc.data();
+                    historyEvents.push({
+                        timestamp: ev.timestamp,
+                        action: ev.field === 'status' ? 'status_change' : (ev.action || 'update'),
+                        fromStatus: ev.old_value || ev.fromStatus || '',
+                        toStatus: ev.new_value || ev.toStatus || '',
+                        assignee: ev.author || ev.assignee || 'User',
+                        field: ev.field || 'status'
+                    });
+                });
+            }
+        } catch(fireEx) {
+            console.warn("Failed to load history events from Firestore:", fireEx);
+        }
+    } else if (supabaseClient) {
         try {
             const { data: events, error } = await supabaseClient
                 .from('task_history_events')

@@ -65,6 +65,11 @@ service cloud.firestore {
       allow read, write: if isAuthenticated();
     }
 
+    // 4. Task History Events
+    match /task_history_events/{eventId} {
+      allow read, write: if isAuthenticated();
+    }
+
     // Default deny all other paths
     match /{document=**} {
       allow read, write: if false;
