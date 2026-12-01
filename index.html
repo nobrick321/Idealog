@@ -680,6 +680,14 @@
             overflow: auto;
             position: relative;
         }
+        #sheet-frozen-controls-slot {
+            display: none;
+            padding: 12px 20px 8px 20px;
+            background: var(--bg);
+            border-bottom: 1px solid var(--border);
+            flex-shrink: 0;
+            z-index: 110;
+        }
         /* Collapsible Toolbar/Config container styles */
         .collapsible-control-panel {
             background: rgba(255, 255, 255, 0.02);
@@ -1124,10 +1132,17 @@
             .sheet-tabs > div {
                 justify-content: space-between;
                 width: 100%;
+                flex-wrap: wrap;
+                gap: 6px !important;
             }
             .sheet-tabs button {
                 flex: 1;
                 text-align: center;
+            }
+            #sheet-frozen-controls-slot {
+                padding: 8px !important;
+                max-height: 36vh;
+                overflow-y: auto;
             }
 
             /* Object Lists Grid columns wrap */
@@ -1253,8 +1268,14 @@
                     <button class="sheet-tab" id="stab-structure" onclick="switchSheetTab('structure')">Structure</button>
                 </div>
                 <div style="display: flex; gap: 8px; align-items: center;">
+                    <button class="btn-secondary btn-sm" id="btn-refresh-pivot-structure" onclick="refreshPivotStructure()" title="Recalculate and restructure table now with latest changes" style="max-width: 150px; height: 28px; font-size: 11px; display: none; align-items: center; justify-content: center; gap: 4px; border-radius: 6px; padding: 0 10px; margin-bottom: 8px; background: rgba(99, 102, 241, 0.15); border: 1px solid rgba(99, 102, 241, 0.35); color: #818cf8; font-weight: 600; white-space: nowrap;">
+                        <span style="font-size: 12px;">⟳</span> Refresh Structure
+                    </button>
                     <button class="btn-secondary btn-sm" id="btn-toggle-sidebar" onclick="toggleSidebarDrawer()" style="max-width: 130px; height: 28px; font-size: 11px; display: flex; align-items: center; justify-content: center; gap: 4px; border-radius: 6px; padding: 0 10px; margin-bottom: 8px;">
                         📂 Hide Sidebar
+                    </button>
+                    <button class="btn-secondary btn-sm" id="btn-freeze-controls" onclick="toggleFreezeSheetControls()" title="Keep controls pinned at top while scrolling down" style="max-width: 145px; height: 28px; font-size: 11px; display: flex; align-items: center; justify-content: center; gap: 4px; border-radius: 6px; padding: 0 10px; margin-bottom: 8px; white-space: nowrap;">
+                        📌 Freeze Controls
                     </button>
                     <button class="btn-secondary btn-sm" id="btn-toggle-controls" onclick="toggleActiveSheetControls()" style="max-width: 140px; height: 28px; font-size: 11px; display: flex; align-items: center; justify-content: center; gap: 4px; border-radius: 6px; padding: 0 10px; margin-bottom: 8px;">
                         🔧 Hide Controls
@@ -1262,6 +1283,7 @@
                     <button class="btn-add" id="btn-add-task-row-top" onclick="addSheetTaskRow()" style="height: 28px; font-size: 11px; padding: 0 12px; margin-bottom: 8px; margin-left: 12px;">+ Add Task Row</button>
                 </div>
             </div>
+            <div id="sheet-frozen-controls-slot"></div>
             <div class="sheet-content" id="sheet-content-area"></div>
         </div>
         <aside id="properties-panel">
@@ -13986,6 +14008,7 @@ function togglePivotRestructureMode(val) {
     if (isRefreshMode) {
         initPivotStructureSnapshot(true);
     }
+    updateActiveSheetControlsVisibility();
     renderPivotTable();
     if (typeof showUndoToast === 'function') {
         showUndoToast(isRefreshMode ? "Pivot restructuring: On page refresh." : "Pivot restructuring: Live on edits.");
@@ -13995,6 +14018,7 @@ window.togglePivotRestructureMode = togglePivotRestructureMode;
 
 function refreshPivotStructure() {
     initPivotStructureSnapshot(true);
+    updateActiveSheetControlsVisibility();
     renderPivotTable();
     if (typeof showUndoToast === 'function') {
         showUndoToast("Pivot table structure refreshed to latest data.");
@@ -14023,9 +14047,39 @@ function clearPivotHighlights() {
     }
 }
 
-// Collapsible toolbar state trackers
+// Collapsible & frozen toolbar state trackers
 let isTaskSheetToolbarCollapsed = localStorage.getItem('idealog_task_sheet_collapsed') === 'true';
 let isPivotToolbarCollapsed = localStorage.getItem('idealog_pivot_collapsed') === 'true';
+let isSheetControlsFrozen = localStorage.getItem('idealog_freeze_controls') === 'true';
+
+function toggleFreezeSheetControls() {
+    const area = document.getElementById('sheet-content-area');
+    const prevScrollTop = area ? area.scrollTop : 0;
+    const prevScrollLeft = area ? area.scrollLeft : 0;
+
+    isSheetControlsFrozen = !isSheetControlsFrozen;
+    localStorage.setItem('idealog_freeze_controls', isSheetControlsFrozen ? 'true' : 'false');
+
+    // If controls were hidden when user clicked Freeze Controls, automatically show them
+    if (isSheetControlsFrozen) {
+        if (currentSheetTab === 'pivot' && isPivotToolbarCollapsed) {
+            isPivotToolbarCollapsed = false;
+            localStorage.setItem('idealog_pivot_collapsed', 'false');
+        } else if (currentSheetTab === 'tasks' && isTaskSheetToolbarCollapsed) {
+            isTaskSheetToolbarCollapsed = false;
+            localStorage.setItem('idealog_task_sheet_collapsed', 'false');
+        }
+    }
+
+    updateActiveSheetControlsVisibility();
+    renderSheet();
+
+    if (area) {
+        area.scrollTop = prevScrollTop;
+        area.scrollLeft = prevScrollLeft;
+    }
+}
+window.toggleFreezeSheetControls = toggleFreezeSheetControls;
 
 function toggleActiveSheetControls() {
     if (currentSheetTab === 'tasks') {
@@ -14042,10 +14096,37 @@ function toggleActiveSheetControls() {
 
 function updateActiveSheetControlsVisibility() {
     const toggleBtn = document.getElementById('btn-toggle-controls');
+    const freezeBtn = document.getElementById('btn-freeze-controls');
+    const refreshBtn = document.getElementById('btn-refresh-pivot-structure');
+
+    if (refreshBtn) {
+        refreshBtn.style.display = (currentSheetTab === 'pivot' && pivotRestructureOnRefresh) ? 'flex' : 'none';
+    }
+
+    // Hide controls / freeze controls buttons are irrelevant on lists and structure sheet tabs
+    const isControlsTab = (currentSheetTab === 'pivot' || currentSheetTab === 'tasks');
+    if (freezeBtn) {
+        if (!isControlsTab) {
+            freezeBtn.style.display = 'none';
+        } else {
+            freezeBtn.style.display = 'flex';
+            if (isSheetControlsFrozen) {
+                freezeBtn.innerHTML = '📌 Controls Frozen';
+                freezeBtn.style.background = 'rgba(99, 102, 241, 0.15)';
+                freezeBtn.style.borderColor = 'rgba(99, 102, 241, 0.4)';
+                freezeBtn.style.color = 'var(--accent)';
+            } else {
+                freezeBtn.innerHTML = '📌 Freeze Controls';
+                freezeBtn.style.background = 'rgba(255, 255, 255, 0.03)';
+                freezeBtn.style.borderColor = 'var(--border)';
+                freezeBtn.style.color = 'var(--text-muted)';
+            }
+        }
+    }
+
     if (!toggleBtn) return;
     
-    // Hide controls button is irrelevant on lists and structure sheet tabs
-    if (currentSheetTab === 'lists' || currentSheetTab === 'structure') {
+    if (!isControlsTab) {
         toggleBtn.style.display = 'none';
         return;
     } else {
@@ -14151,10 +14232,17 @@ function renderSheet() {
         renderTaskSheet();
     } else if (currentSheetTab === 'pivot') {
         renderPivotTable();
-    } else if (currentSheetTab === 'structure') {
-        renderStructureSheet();
     } else {
-        renderListsSheet();
+        const frozenSlot = document.getElementById('sheet-frozen-controls-slot');
+        if (frozenSlot) {
+            frozenSlot.innerHTML = '';
+            frozenSlot.style.display = 'none';
+        }
+        if (currentSheetTab === 'structure') {
+            renderStructureSheet();
+        } else {
+            renderListsSheet();
+        }
     }
 }
 
@@ -14426,10 +14514,24 @@ function renderTaskSheet() {
     // Build fragment to prevent excessive layout shifts and paints
     const fragment = document.createDocumentFragment();
     
-    // Create and append toolbar
+    // Create toolbar element and mount in frozen slot or scrollable fragment
     const toolbarContainer = document.createElement('div');
     toolbarContainer.innerHTML = toolbarHtml;
-    fragment.appendChild(toolbarContainer.firstElementChild);
+    const toolbarEl = toolbarContainer.firstElementChild;
+    const frozenSlot = document.getElementById('sheet-frozen-controls-slot');
+
+    if (frozenSlot && isSheetControlsFrozen && !isTaskSheetToolbarCollapsed) {
+        toolbarEl.style.marginBottom = '0';
+        frozenSlot.innerHTML = '';
+        frozenSlot.appendChild(toolbarEl);
+        frozenSlot.style.display = 'block';
+    } else {
+        if (frozenSlot) {
+            frozenSlot.innerHTML = '';
+            frozenSlot.style.display = 'none';
+        }
+        fragment.appendChild(toolbarEl);
+    }
 
     // Create table structure programmatically
     const table = document.createElement('table');
@@ -17376,8 +17478,9 @@ function renderPivotTable() {
     ` : '';
 
     const toolbarDisplay = isPivotToolbarCollapsed ? 'display: none;' : 'display: flex;';
+    const configMarginBottom = (isSheetControlsFrozen && !isPivotToolbarCollapsed) ? '0px' : '16px';
     const configBarHtml = `
-        <div class="pivot-config-bar" style="${toolbarDisplay} align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; background: rgba(255, 255, 255, 0.02); border: 1px solid var(--border); border-radius: 10px; padding: 10px 16px;">
+        <div class="pivot-config-bar" style="${toolbarDisplay} align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: ${configMarginBottom}; background: rgba(255, 255, 255, 0.02); border: 1px solid var(--border); border-radius: 10px; padding: 10px 16px;">
             <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap; width: 100%;">
                 <div style="display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,0.02); border: 1px solid var(--border); border-radius: 6px; padding: 0 8px; height: 28px;">
                     <span style="font-size: 10px; font-weight: bold; color: var(--text-muted); text-transform: uppercase; white-space: nowrap;">Layout:</span>
@@ -17433,11 +17536,6 @@ function renderPivotTable() {
                         <option value="live" ${!pivotRestructureOnRefresh ? 'selected' : ''} style="background:#080c14;color:#fff;">Live on Edit</option>
                     </select>
                 </div>
-                ${pivotRestructureOnRefresh ? `
-                    <button onclick="refreshPivotStructure()" title="Recalculate and restructure table now with latest changes" style="display: flex; align-items: center; gap: 4px; background: rgba(99, 102, 241, 0.15); border: 1px solid rgba(99, 102, 241, 0.35); border-radius: 6px; padding: 0 8px; height: 28px; color: #818cf8; font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: all 0.15s;">
-                        <span style="font-size: 12px;">⟳</span> Refresh Structure
-                    </button>
-                ` : ''}
             </div>
             ${previewBannerHtml}
         </div>
@@ -17882,8 +17980,19 @@ function renderPivotTable() {
         </th>
     </tr>`;
 
+    const frozenSlot = document.getElementById('sheet-frozen-controls-slot');
+    const mountControlsFrozen = !!(frozenSlot && isSheetControlsFrozen && !isPivotToolbarCollapsed);
+
+    if (mountControlsFrozen) {
+        frozenSlot.innerHTML = configBarHtml;
+        frozenSlot.style.display = 'block';
+    } else if (frozenSlot) {
+        frozenSlot.innerHTML = '';
+        frozenSlot.style.display = 'none';
+    }
+
     area.innerHTML = `
-        ${configBarHtml}
+        ${mountControlsFrozen ? '' : configBarHtml}
         <table class="excel-table ${pivotZebraStripes ? 'zebra-enabled' : ''} ${freezeHeaders ? 'headers-frozen' : ''}">
             <thead>
                 ${theadHtml}
