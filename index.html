@@ -1282,16 +1282,10 @@
                     <button class="btn-secondary btn-sm" id="btn-refresh-pivot-structure" onclick="refreshPivotStructure()" title="Recalculate and restructure table now with latest changes" style="max-width: 150px; height: 28px; font-size: 11px; display: none; align-items: center; justify-content: center; gap: 4px; border-radius: 6px; padding: 0 10px; margin-bottom: 8px; background: rgba(99, 102, 241, 0.15); border: 1px solid rgba(99, 102, 241, 0.35); color: #818cf8; font-weight: 600; white-space: nowrap;">
                         <span style="font-size: 12px;">⟳</span> Refresh Structure
                     </button>
-                    <button class="btn-secondary btn-sm" id="btn-toggle-sidebar" onclick="toggleSidebarDrawer()" style="max-width: 130px; height: 28px; font-size: 11px; display: flex; align-items: center; justify-content: center; gap: 4px; border-radius: 6px; padding: 0 10px; margin-bottom: 8px;">
-                        📂 Hide Sidebar
-                    </button>
-                    <button class="btn-secondary btn-sm" id="btn-freeze-controls" onclick="toggleFreezeSheetControls()" title="Keep controls pinned at top while scrolling down" style="max-width: 145px; height: 28px; font-size: 11px; display: flex; align-items: center; justify-content: center; gap: 4px; border-radius: 6px; padding: 0 10px; margin-bottom: 8px; white-space: nowrap;">
-                        📌 Freeze Controls
-                    </button>
-                    <button class="btn-secondary btn-sm" id="btn-toggle-controls" onclick="toggleActiveSheetControls()" style="max-width: 140px; height: 28px; font-size: 11px; display: flex; align-items: center; justify-content: center; gap: 4px; border-radius: 6px; padding: 0 10px; margin-bottom: 8px;">
+                    <button class="btn-secondary btn-sm" id="btn-toggle-controls" onclick="toggleActiveSheetControls()" style="max-width: 140px; height: 28px; font-size: 11px; display: flex; align-items: center; justify-content: center; gap: 4px; border-radius: 6px; padding: 0 10px; margin-bottom: 8px; white-space: nowrap;">
                         🔧 Hide Controls
                     </button>
-                    <button class="btn-add" id="btn-add-task-row-top" onclick="addSheetTaskRow()" style="height: 28px; font-size: 11px; padding: 0 12px; margin-bottom: 8px; margin-left: 12px;">+ Add Task Row</button>
+                    <button class="btn-add" id="btn-add-task-row-top" onclick="addSheetTaskRow()" style="height: 28px; font-size: 11px; padding: 0 12px; margin-bottom: 8px; margin-left: 12px; white-space: nowrap;">+ Add Task Row</button>
                 </div>
             </div>
             <div id="sheet-frozen-controls-slot"></div>
@@ -14063,15 +14057,15 @@ let isTaskSheetToolbarCollapsed = localStorage.getItem('idealog_task_sheet_colla
 let isPivotToolbarCollapsed = localStorage.getItem('idealog_pivot_collapsed') === 'true';
 let isSheetControlsFrozen = localStorage.getItem('idealog_freeze_controls') === 'true';
 
-function toggleFreezeSheetControls() {
+function toggleFreezeSheetControls(val) {
     const area = document.getElementById('sheet-content-area');
     const prevScrollTop = area ? area.scrollTop : 0;
     const prevScrollLeft = area ? area.scrollLeft : 0;
 
-    isSheetControlsFrozen = !isSheetControlsFrozen;
+    isSheetControlsFrozen = (typeof val === 'boolean') ? val : !isSheetControlsFrozen;
     localStorage.setItem('idealog_freeze_controls', isSheetControlsFrozen ? 'true' : 'false');
 
-    // If controls were hidden when user clicked Freeze Controls, automatically show them
+    // If controls were hidden when user enabled Freeze Controls, automatically show them
     if (isSheetControlsFrozen) {
         if (currentSheetTab === 'pivot' && isPivotToolbarCollapsed) {
             isPivotToolbarCollapsed = false;
@@ -14107,36 +14101,19 @@ function toggleActiveSheetControls() {
 
 function updateActiveSheetControlsVisibility() {
     const toggleBtn = document.getElementById('btn-toggle-controls');
-    const freezeBtn = document.getElementById('btn-freeze-controls');
     const refreshBtn = document.getElementById('btn-refresh-pivot-structure');
 
     if (refreshBtn) {
         refreshBtn.style.display = (currentSheetTab === 'pivot' && pivotRestructureOnRefresh) ? 'flex' : 'none';
     }
 
-    // Hide controls / freeze controls buttons are irrelevant on lists and structure sheet tabs
-    const isControlsTab = (currentSheetTab === 'pivot' || currentSheetTab === 'tasks');
-    if (freezeBtn) {
-        if (!isControlsTab) {
-            freezeBtn.style.display = 'none';
-        } else {
-            freezeBtn.style.display = 'flex';
-            if (isSheetControlsFrozen) {
-                freezeBtn.innerHTML = '📌 Controls Frozen';
-                freezeBtn.style.background = 'rgba(99, 102, 241, 0.15)';
-                freezeBtn.style.borderColor = 'rgba(99, 102, 241, 0.4)';
-                freezeBtn.style.color = 'var(--accent)';
-            } else {
-                freezeBtn.innerHTML = '📌 Freeze Controls';
-                freezeBtn.style.background = 'rgba(255, 255, 255, 0.03)';
-                freezeBtn.style.borderColor = 'var(--border)';
-                freezeBtn.style.color = 'var(--text-muted)';
-            }
-        }
-    }
+    document.querySelectorAll('.chk-freeze-controls').forEach(cb => {
+        cb.checked = isSheetControlsFrozen;
+    });
 
     if (!toggleBtn) return;
-    
+
+    const isControlsTab = (currentSheetTab === 'pivot' || currentSheetTab === 'tasks');
     if (!isControlsTab) {
         toggleBtn.style.display = 'none';
         return;
@@ -14159,34 +14136,27 @@ function updateActiveSheetControlsVisibility() {
 // Side Panel Drawer collapse state tracker
 let isSidebarDrawerCollapsed = localStorage.getItem('idealog_sidebar_collapsed') === 'true';
 
-function toggleSidebarDrawer() {
-    isSidebarDrawerCollapsed = !isSidebarDrawerCollapsed;
+function toggleSidebarDrawer(val) {
+    isSidebarDrawerCollapsed = (typeof val === 'boolean') ? val : !isSidebarDrawerCollapsed;
     localStorage.setItem('idealog_sidebar_collapsed', isSidebarDrawerCollapsed);
     updateSidebarDrawerVisibility();
 }
+window.toggleSidebarDrawer = toggleSidebarDrawer;
 
 function updateSidebarDrawerVisibility() {
     const panel = document.getElementById('properties-panel');
-    const toggleBtn = document.getElementById('btn-toggle-sidebar');
+    document.querySelectorAll('.chk-hide-sidebar').forEach(cb => {
+        cb.checked = isSidebarDrawerCollapsed;
+    });
     if (!panel) return;
     
     if (isSidebarDrawerCollapsed) {
         panel.classList.remove('open');
         panel.style.display = 'none';
-        if (toggleBtn) {
-            toggleBtn.innerHTML = '📁 Show Sidebar';
-            toggleBtn.style.background = 'rgba(255, 255, 255, 0.03)';
-            toggleBtn.style.color = 'var(--text-muted)';
-        }
     } else {
         panel.style.display = 'flex';
         if (selectedId) {
             panel.classList.add('open');
-        }
-        if (toggleBtn) {
-            toggleBtn.innerHTML = '📂 Hide Sidebar';
-            toggleBtn.style.background = 'rgba(99, 102, 241, 0.1)';
-            toggleBtn.style.color = 'var(--accent)';
         }
     }
 }
@@ -14508,9 +14478,19 @@ function renderTaskSheet() {
                 <input type="number" min="0" step="0.1" value="${highlightDurationDays}" onchange="setHighlightDurationDays(this.value)" style="width: 50px; background: transparent; border: none; outline: none; color: var(--text); font-size: 11px; text-align: center;">
             </div>
 
-            <label style="display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: bold; color: var(--text-muted); text-transform: uppercase; cursor: pointer; user-select: none; background: rgba(255,255,255,0.02); border: 1px solid var(--border); border-radius: 6px; padding: 0 8px; height: 32px;">
+            <label style="display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: bold; color: var(--text-muted); text-transform: uppercase; cursor: pointer; user-select: none; background: rgba(255,255,255,0.02); border: 1px solid var(--border); border-radius: 6px; padding: 0 8px; height: 32px; white-space: nowrap;">
                 <input type="checkbox" ${freezeHeaders ? 'checked' : ''} onchange="setFreezeHeaders(this.checked)" style="accent-color: var(--accent); cursor: pointer;">
                 Freeze Headers
+            </label>
+
+            <label style="display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: bold; color: var(--text-muted); text-transform: uppercase; cursor: pointer; user-select: none; background: rgba(255,255,255,0.02); border: 1px solid var(--border); border-radius: 6px; padding: 0 8px; height: 32px; white-space: nowrap;">
+                <input type="checkbox" class="chk-freeze-controls" ${isSheetControlsFrozen ? 'checked' : ''} onchange="toggleFreezeSheetControls(this.checked)" style="accent-color: var(--accent); cursor: pointer;">
+                Freeze Controls
+            </label>
+
+            <label style="display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: bold; color: var(--text-muted); text-transform: uppercase; cursor: pointer; user-select: none; background: rgba(255,255,255,0.02); border: 1px solid var(--border); border-radius: 6px; padding: 0 8px; height: 32px; white-space: nowrap;">
+                <input type="checkbox" class="chk-hide-sidebar" ${isSidebarDrawerCollapsed ? 'checked' : ''} onchange="toggleSidebarDrawer(this.checked)" style="accent-color: var(--accent); cursor: pointer;">
+                Hide Sidebar
             </label>
 
             <div style="flex: 1; min-width: 200px; display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,0.02); border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px; height: 32px;">
@@ -17537,9 +17517,17 @@ function renderPivotTable() {
                     <input type="checkbox" ${pivotZebraStripes ? 'checked' : ''} onchange="setPivotZebraStripes(this.checked)" style="accent-color: var(--accent); cursor: pointer;">
                     Zebra Stripes
                 </label>
-                <label style="display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: bold; color: var(--text-muted); text-transform: uppercase; cursor: pointer; user-select: none; background: rgba(255,255,255,0.02); border: 1px solid var(--border); border-radius: 6px; padding: 0 8px; height: 28px;">
+                <label style="display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: bold; color: var(--text-muted); text-transform: uppercase; cursor: pointer; user-select: none; background: rgba(255,255,255,0.02); border: 1px solid var(--border); border-radius: 6px; padding: 0 8px; height: 28px; white-space: nowrap;">
                     <input type="checkbox" ${freezeHeaders ? 'checked' : ''} onchange="setFreezeHeaders(this.checked)" style="accent-color: var(--accent); cursor: pointer;">
                     Freeze Headers
+                </label>
+                <label style="display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: bold; color: var(--text-muted); text-transform: uppercase; cursor: pointer; user-select: none; background: rgba(255,255,255,0.02); border: 1px solid var(--border); border-radius: 6px; padding: 0 8px; height: 28px; white-space: nowrap;">
+                    <input type="checkbox" class="chk-freeze-controls" ${isSheetControlsFrozen ? 'checked' : ''} onchange="toggleFreezeSheetControls(this.checked)" style="accent-color: var(--accent); cursor: pointer;">
+                    Freeze Controls
+                </label>
+                <label style="display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: bold; color: var(--text-muted); text-transform: uppercase; cursor: pointer; user-select: none; background: rgba(255,255,255,0.02); border: 1px solid var(--border); border-radius: 6px; padding: 0 8px; height: 28px; white-space: nowrap;">
+                    <input type="checkbox" class="chk-hide-sidebar" ${isSidebarDrawerCollapsed ? 'checked' : ''} onchange="toggleSidebarDrawer(this.checked)" style="accent-color: var(--accent); cursor: pointer;">
+                    Hide Sidebar
                 </label>
                 <div style="display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,0.02); border: 1px solid var(--border); border-radius: 6px; padding: 0 8px; height: 28px;">
                     <span style="font-size: 10px; font-weight: bold; color: var(--text-muted); text-transform: uppercase; white-space: nowrap;">Restructure:</span>
