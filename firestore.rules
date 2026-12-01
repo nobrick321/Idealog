@@ -42,7 +42,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isAuthenticated() && (
-        request.auth.token.email.matches('.*ritesh@morphle\\.in$') ||
+        ('email' in request.auth.token && request.auth.token.email.lower() == 'ritesh@morphle.in') ||
         (exists(/databases/$(database)/documents/user_profiles/$(request.auth.uid)) &&
          get(/databases/$(database)/documents/user_profiles/$(request.auth.uid)).data.role == 'admin')
       );
@@ -57,7 +57,12 @@ service cloud.firestore {
     // 2. User Profiles
     match /user_profiles/{userId} {
       allow read: if isAuthenticated();
-      allow write: if isOwner(userId) || isAdmin();
+      allow create: if isAdmin() || (isOwner(userId) && request.resource.data.role == 'viewer');
+      allow update: if isAdmin() || (
+        isOwner(userId) &&
+        request.resource.data.role == resource.data.get('role', 'viewer')
+      );
+      allow delete: if isAdmin();
     }
 
     // 3. Task Realtime Locks
