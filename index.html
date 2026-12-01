@@ -651,7 +651,7 @@
             gap: 4px;
         }
         .sheet-tab {
-            padding: 8px 16px;
+            padding: 8px 14px;
             background: transparent;
             border: 1px solid transparent;
             border-bottom: none;
@@ -663,6 +663,7 @@
             border-top-right-radius: 8px;
             cursor: pointer;
             transition: all 0.15s;
+            white-space: nowrap;
         }
         .sheet-tab:hover {
             color: var(--text-dim);
@@ -830,6 +831,16 @@
         .excel-table.zebra-enabled tbody tr.row-odd.highlight-path td.highlight-cell {
             background: rgba(99, 102, 241, 0.22) !important;
             color: #fff !important;
+        }
+        /* Pending pre-refresh changes on pivot cells (same amber color as pending refresh icon) */
+        .excel-table tbody td.pivot-cell-pending-change {
+            color: #fbbf24 !important;
+            box-shadow: inset 0 0 0 1.5px #f59e0b !important;
+            border-color: #f59e0b !important;
+        }
+        .excel-table tbody td.pivot-cell-pending-change .pivot-cell-task,
+        .excel-table tbody td.pivot-cell-pending-change .pivot-cell-task span[contenteditable] {
+            color: #fbbf24 !important;
         }
         /* Add pointer style to pivot dimensions cells to make them feel interactive */
         .excel-table td.pivot-dim-cell {
@@ -17348,14 +17359,15 @@ function renderPivotTable() {
     
     const projects = getProjectsList();
 
-    function getTaskDimVal(task, dim) {
-        const target = (pivotRestructureOnRefresh) ? getTaskStructureSnapshot(task) : task;
+    function getTaskDimVal(task, dim, useLive = false) {
+        const target = (pivotRestructureOnRefresh && !useLive) ? getTaskStructureSnapshot(task) : task;
         if (!target) return 'Unassigned';
 
         if (dim === 'project') {
-            if (target.project) return target.project.trim();
+            if (!useLive && target.project) return target.project.trim();
             const parent = findParent(task.id);
-            return (parent && parent.title) ? parent.title.trim() : 'Unassigned';
+            if (parent && parent.title) return parent.title.trim();
+            return target.project ? target.project.trim() : 'Unassigned';
         }
         if (dim === 'assignee') {
             return target.assignee ? target.assignee.trim() : 'Unassigned';
@@ -17707,6 +17719,8 @@ function renderPivotTable() {
                     const isFirst = levelStates[i];
                     const dim = activePivotHierarchy[i];
                     const rawVal = getTaskDimVal(t, dim);
+                    const liveVal = pivotRestructureOnRefresh ? getTaskDimVal(t, dim, true) : rawVal;
+                    const isDimModified = pivotRestructureOnRefresh && !!pivotStructureSnapshot && !!pivotStructureSnapshot[t.id] && (liveVal !== rawVal);
                     
                     // Determine if this cell is part of the highlighted active dimension coordinate value
                     const isCellHighlighted = isRowHighlighted && (rawVal === activePivotHighlightValue || (activePivotSelectedTaskId && activePivotSelectedTaskId === t.id));
@@ -17720,18 +17734,21 @@ function renderPivotTable() {
                         rowHighlightClass = i < activePivotSelectedColIdx ? 'active-row-highlight-left ' : 'active-row-highlight-right ';
                     }
                     
-                    const cellClass = (isCellHighlighted ? 'highlight-cell ' : '') + (isActiveSelected ? 'active-selected-cell ' : '') + rowHighlightClass + 'pivot-dim-cell';
+                    const pendingClass = isDimModified ? 'pivot-cell-pending-change ' : '';
+                    const pendingTitleAttr = isDimModified ? `title="Pending restructure (was: ${rawVal === 'Unassigned' ? 'Unassigned' : sLabel(rawVal)})"` : '';
+                    const cellClass = (isCellHighlighted ? 'highlight-cell ' : '') + (isActiveSelected ? 'active-selected-cell ' : '') + rowHighlightClass + pendingClass + 'pivot-dim-cell';
                     
-                    if (isFirst) {
-                        const displayVal = rawVal === 'Unassigned' ? '' : sLabel(rawVal);
-                        const weight = i === 0 ? '600' : i === 1 ? '550' : '500';
-                        const color = dim === 'status' ? sColor(t.status) : (i >= 3 ? 'var(--text-muted)' : 'var(--text)');
+                    if (isFirst || isDimModified) {
+                        const effectiveVal = isDimModified ? liveVal : rawVal;
+                        const displayVal = effectiveVal === 'Unassigned' ? (isDimModified ? 'Unassigned' : '') : sLabel(effectiveVal);
+                        const weight = isDimModified ? '600' : (i === 0 ? '600' : i === 1 ? '550' : '500');
+                        const color = isDimModified ? '#fbbf24' : (dim === 'status' ? sColor(t.status) : (i >= 3 ? 'var(--text-muted)' : 'var(--text)'));
                         const bgStyle = i === 0 ? 'background: rgba(255,255,255,0.01);' : '';
                         
-                        // If rowHighlightClass is active, let it control the top and bottom borders instead of forcing border-bottom: none
-                        const borderStyle = rowHighlightClass ? '' : 'border-bottom: none;';
-                        trHtml += `<td class="${cellClass}" style="font-weight:${weight}; vertical-align:top; ${borderStyle} color: ${color}; ${bgStyle}" onclick="event.stopPropagation(); activePivotHighlightDim = '${dim}'; activePivotHighlightValue = '${rawVal.replace(/'/g, "\\'")}'; activePivotSelectedTaskId = null; activePivotSelectedRowIdx = ${renderedRowIndex - 1}; activePivotSelectedColIdx = ${i}; renderPivotTable();">${displayVal}</td>`;
-                        levelStates[i] = false;
+                        // If rowHighlightClass or pending change is active, keep explicit borders intact
+                        const borderStyle = (rowHighlightClass || isDimModified) ? '' : (isFirst ? 'border-bottom: none;' : 'border-top:none; border-bottom:none;');
+                        trHtml += `<td class="${cellClass}" ${pendingTitleAttr} style="font-weight:${weight}; vertical-align:top; ${borderStyle} color: ${color}; ${bgStyle}" onclick="event.stopPropagation(); activePivotHighlightDim = '${dim}'; activePivotHighlightValue = '${rawVal.replace(/'/g, "\\'")}'; activePivotSelectedTaskId = null; activePivotSelectedRowIdx = ${renderedRowIndex - 1}; activePivotSelectedColIdx = ${i}; renderPivotTable();">${displayVal}</td>`;
+                        if (isFirst) levelStates[i] = false;
                     } else {
                         // Apply active highlights even on spanned/hidden empty connector cells
                         const emptyCellClass = (isCellHighlighted ? 'highlight-cell ' : '') + (isActiveSelected ? 'active-selected-cell ' : '') + rowHighlightClass;
@@ -17741,17 +17758,24 @@ function renderPivotTable() {
                     }
                 }
 
-                // Match the Task cell itself as the rightmost column for the row highlight
-                let taskCellHighlightClass = '';
+                // Match the Task cell itself as the rightmost column for the row highlight & title pending change
+                const snapTask = pivotRestructureOnRefresh ? getTaskStructureSnapshot(t) : null;
+                const isTitleModified = !!(pivotRestructureOnRefresh && snapTask && (t.title || '').trim() !== (snapTask.title || '').trim());
+                const taskCellClasses = [];
                 const isTaskCellActiveSelected = activePivotSelectedRowIdx === (renderedRowIndex - 1) && activePivotSelectedColIdx === activePivotHierarchy.length;
                 if (isTaskCellActiveSelected) {
-                    taskCellHighlightClass = `class="active-selected-cell"`;
+                    taskCellClasses.push('active-selected-cell');
                 } else if (activePivotSelectedRowIdx === (renderedRowIndex - 1)) {
-                    taskCellHighlightClass = `class="active-row-highlight-right"`;
+                    taskCellClasses.push('active-row-highlight-right');
                 }
+                if (isTitleModified) {
+                    taskCellClasses.push('pivot-cell-pending-change');
+                }
+                const taskCellHighlightClass = taskCellClasses.length > 0 ? `class="${taskCellClasses.join(' ')}"` : '';
+                const taskTitlePendingAttr = isTitleModified ? `title="Pending restructure (was: ${(snapTask.title || '').replace(/"/g, '&quot;')})"` : '';
 
                 trHtml += `
-                    <td ${cellStyle} ${taskCellHighlightClass}>
+                    <td ${cellStyle} ${taskCellHighlightClass} ${taskTitlePendingAttr}>
                         <div class="pivot-cell-task ${t.status}" onclick="event.stopPropagation(); selectNode('${t.id}'); activePivotHighlightDim = null; activePivotHighlightValue = null; activePivotSelectedTaskId = '${t.id}'; activePivotSelectedRowIdx = ${renderedRowIndex - 1}; activePivotSelectedColIdx = ${activePivotHierarchy.length}; renderPivotTable();">
                             <span contenteditable="true" onblur="updateTaskTitleFromSheet('${t.id}', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}">
                                 ${t.title}
