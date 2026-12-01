@@ -20031,7 +20031,21 @@ async function toggleAdminLinkContainer() {
 // --- REALTIME PRESENCE & COLLABORATIVE OBJECT LOCKING ---
 let realtimeLockChannel = null;
 let realtimeFirestoreLocksUnsubscribe = null;
+let firestoreLockExpiryTimer = null;
+let myActiveLockedTaskId = null;
 const LOCK_EXPIRY_TIMEOUT_MS = 15 * 60 * 1000; // 15 Minutes autolock release timeout
+
+function isOwnLock(lockData) {
+    if (!lockData) return false;
+    if (lockData.clientId && lockData.clientId === CLIENT_INSTANCE_ID) return true;
+    const myEmail = currentAuthenticatedUser && currentAuthenticatedUser.email
+        ? currentAuthenticatedUser.email.toLowerCase()
+        : '';
+    if (myEmail && lockData.userEmail && lockData.userEmail.toLowerCase() === myEmail) {
+        return true;
+    }
+    return false;
+}
 
 function setupFirestoreRealtimeLocks() {
     if (!firestoreDb || isOfflineMode) return;
@@ -20045,15 +20059,19 @@ function setupFirestoreRealtimeLocks() {
             const now = Date.now();
             const newLocks = {};
             snapshot.forEach(doc => {
-                const data = doc.data();
-                if (data && data.taskId) {
-                    const lockTime = data.timestamp ? new Date(data.timestamp).getTime() : 0;
+                const lockData = doc.data();
+                if (lockData && lockData.taskId) {
+                    // Never treat our own client session or our own account's lock as a blocking lock
+                    if (isOwnLock(lockData)) {
+                        return;
+                    }
+                    const lockTime = lockData.timestamp ? new Date(lockData.timestamp).getTime() : 0;
                     if (now - lockTime <= LOCK_EXPIRY_TIMEOUT_MS) {
-                        newLocks[data.taskId] = {
-                            userEmail: data.userEmail || '',
-                            userName: data.userName || 'User',
-                            timestamp: data.timestamp || new Date().toISOString(),
-                            clientId: data.clientId || ''
+                        newLocks[lockData.taskId] = {
+                            userEmail: lockData.userEmail || '',
+                            userName: lockData.userName || 'User',
+                            timestamp: lockData.timestamp || new Date().toISOString(),
+                            clientId: lockData.clientId || ''
                         };
                     }
                 }
@@ -20068,10 +20086,35 @@ function setupFirestoreRealtimeLocks() {
         }, (err) => {
             console.warn("Firestore task_locks listener error:", err);
         });
+
+        // Clean up expired locks periodically (once per minute)
+        if (firestoreLockExpiryTimer) clearInterval(firestoreLockExpiryTimer);
+        firestoreLockExpiryTimer = setInterval(() => {
+            const now = Date.now();
+            let changed = false;
+            for (const taskId in currentLockInfo) {
+                const lock = currentLockInfo[taskId];
+                const lockTime = new Date(lock.timestamp).getTime();
+                if (now - lockTime > LOCK_EXPIRY_TIMEOUT_MS) {
+                    delete currentLockInfo[taskId];
+                    changed = true;
+                    if (selectedId === taskId) {
+                        enforceObjectLockUI(taskId);
+                    }
+                }
+            }
+            if (changed) redraw();
+        }, 60000);
     } catch (err) {
         console.warn("setupFirestoreRealtimeLocks error:", err);
     }
 }
+
+window.addEventListener('beforeunload', () => {
+    if (myActiveLockedTaskId) {
+        broadcastTaskBlur(myActiveLockedTaskId);
+    }
+});
 
 function setupSupabaseRealtimePresenceLocks(user) {
     if (!supabaseClient || isOfflineMode || isSupabaseBlockedOrOffline) return;
@@ -20139,6 +20182,13 @@ function broadcastTaskFocus(taskId) {
     const userName = getActiveUserDisplayName();
     const timestamp = new Date().toISOString();
 
+    // Do not overwrite an active lock held by another user
+    if (currentLockInfo[taskId] && !isOwnLock(currentLockInfo[taskId])) {
+        return;
+    }
+
+    myActiveLockedTaskId = taskId;
+
     // 1. Firebase Firestore locking
     if (firestoreDb && !isOfflineMode) {
         try {
@@ -20170,8 +20220,16 @@ function broadcastTaskFocus(taskId) {
     });
 }
 
-function broadcastTaskBlur(taskId) {
+function broadcastTaskBlur(taskId, force = false) {
     if (!taskId) return;
+
+    // Unless force-unlocking, do not delete a lock held by another user
+    if (!force && myActiveLockedTaskId !== taskId && currentLockInfo[taskId] && !isOwnLock(currentLockInfo[taskId])) {
+        return;
+    }
+    if (myActiveLockedTaskId === taskId) {
+        myActiveLockedTaskId = null;
+    }
 
     // 1. Firebase Firestore lock release
     if (firestoreDb && !isOfflineMode) {
@@ -20200,7 +20258,7 @@ function split_part(str, delimiter, partIndex) {
 
 function enforceObjectLockUI(taskId) {
     const lock = currentLockInfo[taskId];
-    const isLocked = !!lock;
+    const isLocked = !!lock && !isOwnLock(lock);
     
     const panel = document.getElementById('properties-panel');
     const lockIndicator = document.getElementById('properties-lock-indicator') || createLockIndicator();
@@ -20275,7 +20333,7 @@ function createLockIndicator() {
 
 function overrideForceUnlock(taskId) {
     if (confirm("Force override active lock? This will unlock the task for edits.")) {
-        broadcastTaskBlur(taskId);
+        broadcastTaskBlur(taskId, true);
         delete currentLockInfo[taskId];
         enforceObjectLockUI(taskId);
         redraw();
