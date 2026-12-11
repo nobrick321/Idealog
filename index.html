@@ -272,6 +272,7 @@
         .status-pill.active-inprogress { background: rgba(245,158,11,0.2); border: 1px solid rgba(245,158,11,0.5); color: #fbbf24; }
         .status-pill.active-inprogress_bg { background: rgba(139,92,246,0.2); border: 1px solid rgba(139,92,246,0.5); color: #a78bfa; }
         .status-pill.active-done { background: rgba(16,185,129,0.2); border: 1px solid rgba(16,185,129,0.5); color: #34d399; }
+        .status-pill.active-obsolete { background: rgba(100,116,139,0.25); border: 1px solid rgba(148,163,184,0.5); color: #cbd5e1; }
         .tags-input-wrap {
             display: flex; flex-wrap: wrap; gap: 5px;
             background: rgba(255,255,255,0.04);
@@ -1316,11 +1317,12 @@
             <div class="panel-body">
                 <div class="prop-group">
                     <div class="prop-label">Status</div>
-                    <div class="status-row" style="display: flex; gap: 4px; width: 100%;">
-                        <button class="status-pill" id="spill-todo" onclick="setStatus('todo')" style="font-size: 10px !important; padding: 6px 0 !important; white-space: nowrap;">Todo</button>
-                        <button class="status-pill" id="spill-inprogress" onclick="setStatus('inprogress')" style="font-size: 10px !important; padding: 6px 0 !important; white-space: nowrap;">In Progress</button>
-                        <button class="status-pill" id="spill-inprogress_bg" onclick="setStatus('inprogress_bg')" style="font-size: 10px !important; padding: 6px 0 !important; white-space: nowrap;">In BG</button>
-                        <button class="status-pill" id="spill-done" onclick="setStatus('done')" style="font-size: 10px !important; padding: 6px 0 !important; white-space: nowrap;">Done</button>
+                    <div class="status-row" style="display: flex; flex-wrap: wrap; gap: 4px; width: 100%;">
+                        <button class="status-pill" id="spill-todo" onclick="setStatus('todo')" style="font-size: 10px !important; padding: 6px 4px !important; white-space: nowrap;">Todo</button>
+                        <button class="status-pill" id="spill-inprogress" onclick="setStatus('inprogress')" style="font-size: 10px !important; padding: 6px 4px !important; white-space: nowrap;">In Progress</button>
+                        <button class="status-pill" id="spill-inprogress_bg" onclick="setStatus('inprogress_bg')" style="font-size: 10px !important; padding: 6px 4px !important; white-space: nowrap;">In BG</button>
+                        <button class="status-pill" id="spill-done" onclick="setStatus('done')" style="font-size: 10px !important; padding: 6px 4px !important; white-space: nowrap;">Done</button>
+                        <button class="status-pill" id="spill-obsolete" onclick="setStatus('obsolete')" style="font-size: 10px !important; padding: 6px 4px !important; white-space: nowrap;">Obsolete</button>
                     </div>
                 </div>
                 <div class="prop-group">
@@ -13361,7 +13363,8 @@ function renderGitBoard() {
             let prefix = '●';
             let actionText = 'Modified';
             if (ev.toStatus === 'done') { classColor = 'gb-diff-add'; prefix = '+'; actionText = 'Completed'; }
-            else if (ev.toStatus === 'inprogress') { classColor = 'gb-diff-mod'; prefix = '▶'; actionText = 'Started'; }
+            else if (ev.toStatus === 'inprogress' || ev.toStatus === 'inprogress_bg') { classColor = 'gb-diff-mod'; prefix = '▶'; actionText = 'Started'; }
+            else if (ev.toStatus === 'obsolete') { classColor = 'gb-diff-todo'; prefix = '⊘'; actionText = 'Obsolete'; }
 
             const item = document.createElement('div');
             item.style.cssText = 'padding: 8px 12px; background: rgba(255,255,255,0.02); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; transition: all 0.15s ease;';
@@ -14421,7 +14424,7 @@ function shouldHideTask(t) {
     // Determine task completion date (fallback to updatedAt or history log)
     let doneTime = t.doneAt ? new Date(t.doneAt).getTime() : (t.updatedAt ? new Date(t.updatedAt).getTime() : null);
     if (!doneTime && data.history) {
-        const hist = data.history.filter(ev => ev.taskId === t.id && ev.toStatus === 'done');
+        const hist = data.history.filter(ev => ev.taskId === t.id && (ev.toStatus === 'done' || ev.toStatus === 'obsolete'));
         if (hist.length > 0) {
             doneTime = new Date(hist[hist.length - 1].timestamp).getTime();
         }
@@ -15071,7 +15074,7 @@ function updateTaskStatusFromSheet(id, val) {
         
         n.status = val;
         n.updatedAt = nowIso;
-        if (val === 'done') {
+        if (val === 'done' || val === 'obsolete') {
             if (!n.doneAt) n.doneAt = nowIso;
         } else {
             n.doneAt = null;
@@ -18473,8 +18476,9 @@ function addNewComment() {
     renderCommentsFeed(n);
 }
 function setStatusPills(s) {
-    ['todo','inprogress','inprogress_bg','done'].forEach(k=>{
-        document.getElementById('spill-'+k).className='status-pill'+(k===s?` active-${k}`:'');
+    ['todo','inprogress','inprogress_bg','done','obsolete'].forEach(k=>{
+        const el = document.getElementById('spill-'+k);
+        if (el) el.className='status-pill'+(k===s?` active-${k}`:'');
     });
 }
 function setStatus(s) {
@@ -18578,7 +18582,7 @@ function updateProp(prop,val) {
     n.updatedAt = nowIso;
     
     if (prop === 'status') {
-        if (val === 'done') {
+        if (val === 'done' || val === 'obsolete') {
             if (!n.doneAt) n.doneAt = nowIso;
         } else {
             n.doneAt = null;
